@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <link rel="stylesheet" href="/style.css" />
+  <title>New Tab</title>
+  <link rel="icon" type="image/svg+xml" href="https://lh3.googleusercontent.com/fife/ALs6... (truncated) ..." />
+
+  <style>
+    body { font-family: Arial; padding: 10px; }
+    #chat { list-style: none; padding: 0; max-height: 300px; overflow-y: auto; border: 1px solid #ccc; margin-bottom: 10px; }
+    #chat li { margin: 5px 0; }
+    #form { display: flex; gap: 5px; }
+    #input { flex: 1; padding: 5px; }
+    button { padding: 5px 10px; }
+    #settings { margin-bottom: 10px; }
+    #users { border: 1px solid #ccc; padding: 5px; margin-bottom: 10px; max-height: 100px; overflow-y: auto; }
+    #users span { display: inline-block; margin-right: 10px; }
+    img.chat-image {
+      max-width: 200px;
+      border-radius: 8px;
+      vertical-align: middle;
+    }
+    img.emoji {
+      width: 24px;
+      height: 24px;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body>
+  <h2>॥ᒍ⚍ ▭ リᒷ∷↸.</h2><h4></h4>
+  <h3></h3>
+
+  <div id="settings">
+    <label>name: <input type="text" id="username" /></label>
+    <label>color: <input type="color" id="color" /></label>
+    <button id="saveSettings">Save</button>
+  </div>
+
+  <div><strong>online users:</strong> <span id="users"></span></div>
+
+  <ul id="chat"></ul>
+
+  <form id="form" action="" enctype="multipart/form-data">
+    <input id="input" autocomplete="off" placeholder="type a msg here" />
+    <input type="file" id="imageInput" accept="image/*" style="display: none;" />
+    <button type="button" onclick="document.getElementById('imageInput').click()">📁</button>
+    <button>send</button>
+  </form>
+
+  <audio id="ping" src="https://www.soundjay.com/button/beep-07.wav" preload="auto"></audio>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    // Cookies
+    const getCookie = name => {
+      const match = document.cookie.match(new RegExp('(^| )' + name + '=([^;]+)'));
+      return match ? decodeURIComponent(match[2]) : null;
+    };
+
+    const setCookie = (name, value, days = 365) => {
+      const d = new Date();
+      d.setTime(d.getTime() + (days * 86400000));
+      document.cookie = name + "=" + encodeURIComponent(value) + ";expires=" + d.toUTCString() + ";path=/";
+    };
+
+    // Load saved settings
+    const savedUsername = getCookie('username') || '';
+    const savedColor = getCookie('color') || '#000000';
+    document.getElementById('username').value = savedUsername;
+    document.getElementById('color').value = savedColor;
+
+    const socket = io({
+      query: { username: savedUsername || 'Anonymous', color: savedColor }
+    });
+
+    socket.emit('set user', { username: savedUsername || 'Anonymous', color: savedColor });
+
+    const form = document.getElementById('form');
+    const input = document.getElementById('input');
+    const chat = document.getElementById('chat');
+    const usersDiv = document.getElementById('users');
+    const imageInput = document.getElementById('imageInput');
+    const ping = document.getElementById('ping');
+
+    let hasFocus = true;
+    window.onfocus = () => { hasFocus = true; };
+    window.onblur = () => { hasFocus = false; };
+    function playNotification() {
+      if (!hasFocus) ping.play().catch(() => {});
+    }
+
+    function saveSettings() {
+      let username = document.getElementById('username').value.trim();
+      if (!username) username = 'Anonymous';
+      const color = document.getElementById('color').value;
+      setCookie('username', username);
+      setCookie('color', color);
+      socket.emit('set user', { username, color });
+      location.reload();
+    }
+
+    function escapeHTML(text) {
+      return text.replace(/[&<>"']/g, m => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      })[m]);
+    }
+
+    function formatTime(date) {
+      const d = new Date(date);
+      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+
+    function parseMessage(message) {
+      // Preserve existing <img> tags (emojis/images)
+      const imgPlaceholders = [];
+      message = message.replace(/<img[^>]+>/g, match => {
+        imgPlaceholders.push(match);
+        return `[[IMG${imgPlaceholders.length - 1}]]`;
+      });
+
+      let escaped = escapeHTML(message);
+
+      // Formatting
+      escaped = escaped
+        .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+        .replace(/__(.+?)__/g, '<u>$1</u>')
+        .replace(/\*(?!\*)(.+?)\*/g, '<i>$1</i>')
+        .replace(/_(?!_)(.+?)_/g, '<i>$1</i>')
+        .replace(/~~(.+?)~~/g, '<s>$1</s>')
+        .replace(/:([a-zA-Z0-9_]+):/g, (m, name) =>
+          `<img src="/emoji/${name}.gif" alt=":${name}:" class="emoji" />`
+        );
+
+      // Restore <img> tags
+      escaped = escaped.replace(/\[\[IMG(\d+)\]\]/g, (_, i) => imgPlaceholders[i]);
+
+      return escaped;
+    }
+
+    function addMessage(data) {
+      const item = document.createElement('li');
+      const msg = parseMessage(data.message);
+
+      if (data.private) {
+        if (data.fromSender) {
+          item.innerHTML = `<em style="color:${data.color}">[Private to ${data.username}]</em> <small>(${formatTime(data.time)})</small>: ${msg}`;
+        } else {
+          item.innerHTML = `<em style="color:${data.color}">[Private from ${data.username}]</em> <small>(${formatTime(data.time)})</small>: ${msg}`;
+        }
+        item.style.fontStyle = 'italic';
+        item.style.backgroundColor = '#333';
+      } else {
+        item.innerHTML = `<strong style="color:${data.color}">${escapeHTML(data.username)}</strong> <small>(${formatTime(data.time)})</small>: ${msg}`;
+      }
+
+      chat.appendChild(item);
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    socket.on('chat history', history => {
+      chat.innerHTML = '';
+      history.forEach(addMessage);
+    });
+
+    socket.on('chat message', data => {
+      addMessage(data);
+      playNotification();
+    });
+
+    socket.on('private message', data => {
+      data.private = true;
+      addMessage(data);
+      playNotification();
+    });
+
+    socket.on('user list', users => {
+      usersDiv.innerHTML = '';
+      users.forEach(u => {
+        const span = document.createElement('span');
+        span.textContent = u.username;
+        span.style.color = u.color;
+        usersDiv.appendChild(span);
+      });
+    });
+
+    socket.on('clear chat', () => {
+      chat.innerHTML = '';
+    });
+
+    // Typing indicators
+    let typing = false;
+    let typingTimeout;
+    input.addEventListener('input', () => {
+      if (!typing) {
+        typing = true;
+        socket.emit('typing');
+      }
+      clearTimeout(typingTimeout);
+      typingTimeout = setTimeout(() => {
+        typing = false;
+        socket.emit('stop typing');
+      }, 1000);
+    });
+
+    socket.on('typing', username => {
+      console.log(`${username} is typing...`);
+    });
+
+    socket.on('stop typing', username => {
+      console.log(`${username} stopped typing`);
+    });
+
+    // Form submit
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      const username = getCookie('username') || 'Anonymous';
+      const color = getCookie('color') || '#000000';
+
+      if (imageInput.files.length > 0) {
+        const file = imageInput.files[0];
+        const formData = new FormData();
+        formData.append('image', file);
+        formData.append('username', username);
+        formData.append('color', color);
+
+        fetch('/upload', { method: 'POST', body: formData })
+          .then(() => imageInput.value = '')
+          .catch(err => alert('Image upload failed: ' + err));
+      } else if (input.value.trim()) {
+        socket.emit('chat message', input.value);
+        input.value = '';
+      }
+    });
+
+    // Drag & drop image
+    window.addEventListener('dragover', e => e.preventDefault());
+    window.addEventListener('drop', e => {
+      e.preventDefault();
+      if (e.dataTransfer.files.length > 0) {
+        const file = e.dataTransfer.files[0];
+        if (file.type.startsWith('image/')) {
+          const username = getCookie('username') || 'Anonymous';
+          const color = getCookie('color') || '#000000';
+          const formData = new FormData();
+          formData.append('image', file);
+          formData.append('username', username);
+          formData.append('color', color);
+          fetch('/upload', { method: 'POST', body: formData }).catch(err => alert('Image upload failed: ' + err));
+        } else {
+          alert('Please drop an image file.');
+        }
+      }
+    });
+
+    // Save settings
+    document.getElementById('saveSettings').addEventListener('click', saveSettings);
+  </script>
+</body>
+</html>
